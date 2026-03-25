@@ -1,9 +1,11 @@
 Package: com.starmoor.facerotate
 Name: FaceRotate
-Version: 1.0.1
+Version: 1.0.2
 Architecture: iphoneos-arm64e
 Description: Face-aware auto-rotation using TrueDepth infrared sensor（中文名：随脸旋转）
 Maintainer: starmoor
 Author: starmoor
 Section: Tweaks
 Depends: mobilesubstrate, preferenceloader
+Depiction: https://repo.rusti.cc/
+SileoDepiction: https://repo.rusti.cc/ios/depiction/com.starmoor.facerotate/depiction.json?v=3

@@ -34,6 +34,8 @@
 
 @interface TRAArbiterUpdateContext : NSObject
 - (void)setForceOrientationResolution:(BOOL)force;
+- (NSString *)reason;
+- (NSArray<NSString *> *)requestingParticipantsUniqueIdentifiers;
 @end
 
 @interface TRAArbiter : NSObject
@@ -127,6 +129,9 @@ static BOOL gAttentionOn = NO;
 static long long gOverrideOri = 0;       // 0 = fail-open (纯重力), 1/3/4 = 随脸对齐方向
 static long long gLastRawNonFlat = 0;
 static uint64_t gDebounceGen = 0;
+static uint64_t gActuationGen = 0;
+static NSTimeInterval gLastParticipantArbTime = 0.0;
+static const NSTimeInterval kParticipantTransitionCooldown = 0.55;
 static BOOL gPollInFlight = NO;
 static BOOL gPendingRepoll = NO;
 
@@ -271,9 +276,6 @@ static void notifyOrientationUpdateOnMainThread(void) {
         if ([arb respondsToSelector:@selector(_defaultUpdateContextWithReason:animatable:)] &&
             [arb respondsToSelector:@selector(setNeedsUpdateArbitrationWithContext:)]) {
             TRAArbiterUpdateContext *ctx = [arb _defaultUpdateContextWithReason:@"FaceRotateUpdate" animatable:YES];
-            if (ctx && [ctx respondsToSelector:@selector(setForceOrientationResolution:)]) {
-                [ctx setForceOrientationResolution:YES];
-            }
             [arb setNeedsUpdateArbitrationWithContext:ctx];
         } else if ([arb respondsToSelector:@selector(_setNeedsUpdateArbitrationWithReason:animated:)]) {
             [arb _setNeedsUpdateArbitrationWithReason:@"FaceRotateUpdate" animated:YES];
@@ -285,11 +287,33 @@ static void notifyOrientationUpdateOnMainThread(void) {
     FRLog(@"Notified %lu TRAArbiter(s) -> override=%lld", (unsigned long)arbiters.count, gOverrideOri);
 }
 
+static void scheduleOrientationActuationOnMainThread(void) {
+    uint64_t actGen = ++gActuationGen;
+    if (!gUsingLegacyPath && gLastParticipantArbTime > 0.0) {
+        NSTimeInterval elapsed = [[NSProcessInfo processInfo] systemUptime] - gLastParticipantArbTime;
+        if (elapsed >= 0.0 && elapsed < kParticipantTransitionCooldown) {
+            int64_t waitMs = (int64_t)ceil((kParticipantTransitionCooldown - elapsed) * 1000.0);
+            FRLog(@"Deferring orientation actuation by %lldms (participant transition active)", waitMs);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, waitMs * NSEC_PER_MSEC),
+                           dispatch_get_main_queue(), ^{
+                if (actGen != gActuationGen) return;
+                if (!gEnabled || IsUserPortraitLocked() || IsScreenLockedOrOff() || IsForegroundBlacklisted()) {
+                    return;
+                }
+                notifyOrientationUpdateOnMainThread();
+            });
+            return;
+        }
+    }
+    notifyOrientationUpdateOnMainThread();
+}
+
 static void resetOverrideAndCancelPending(BOOL triggerActuation) {
     BOOL hadOverride = (gOverrideOri != 0);
     gOverrideOri = 0;
     gLastRawNonFlat = 0;
     gDebounceGen++;
+    gActuationGen++;
     gPendingRepoll = NO;
     PublishRuntimeState(NO);
     if (triggerActuation && hadOverride) {
@@ -504,17 +528,19 @@ static void startAsyncFacePoll(long long rawNonFlat) {
 
             if (!gEnabled || IsUserPortraitLocked() || IsScreenLockedOrOff() || IsForegroundBlacklisted()) {
                 gOverrideOri = 0;
+                gActuationGen++;
                 gPendingRepoll = NO;
                 PublishRuntimeState(NO);
                 return;
             }
 
-            BOOL changed = (newOverride != gOverrideOri);
+            long long prevEffective = (gOverrideOri != 0) ? gOverrideOri : gLastRawNonFlat;
+            long long newEffective = (newOverride != 0) ? newOverride : gLastRawNonFlat;
             gOverrideOri = newOverride;
             PublishRuntimeState(NO);
 
-            if (changed) {
-                notifyOrientationUpdateOnMainThread();
+            if (newEffective != prevEffective) {
+                scheduleOrientationActuationOnMainThread();
             }
 
             if (gPendingRepoll && gLastRawNonFlat >= 1 && gLastRawNonFlat <= 4) {
@@ -643,6 +669,20 @@ static void DisplayStatusNote(CFNotificationCenterRef c, void *o, CFStringRef n,
     if (gArbiters && ![gArbiters containsObject:self]) {
         [gArbiters addObject:self];
     }
+    if (context) {
+        NSString *reason = [context respondsToSelector:@selector(reason)]
+            ? ((NSString *(*)(id, SEL))objc_msgSend)(context, @selector(reason))
+            : nil;
+        if (![reason isEqualToString:@"FaceRotateUpdate"] &&
+            [context respondsToSelector:@selector(requestingParticipantsUniqueIdentifiers)]) {
+            NSArray *reqIds = ((NSArray *(*)(id, SEL))objc_msgSend)(context, @selector(requestingParticipantsUniqueIdentifiers));
+            if (reqIds.count > 0) {
+                gLastParticipantArbTime = [[NSProcessInfo processInfo] systemUptime];
+                FRLog(@"Participant arbitration detected (reason=%@, count=%lu)",
+                      reason ?: @"(nil)", (unsigned long)reqIds.count);
+            }
+        }
+    }
     %orig(context);
 }
 
@@ -665,6 +705,7 @@ static void DisplayStatusNote(CFNotificationCenterRef c, void *o, CFStringRef n,
         gOverrideOri = 0;
         gLastRawNonFlat = 0;
         gDebounceGen++;
+        gActuationGen++;
         gPendingRepoll = NO;
         PublishRuntimeState(NO);
         return res;
@@ -730,6 +771,7 @@ static void DisplayStatusNote(CFNotificationCenterRef c, void *o, CFStringRef n,
         gOverrideOri = 0;
         gLastRawNonFlat = 0;
         gDebounceGen++;
+        gActuationGen++;
         gPendingRepoll = NO;
         PublishRuntimeState(NO);
         %orig(orientation);

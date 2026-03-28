@@ -8,7 +8,7 @@
 #include <stdint.h>
 #include <math.h>
 
-#define FR_VERSION           "1.0.2"
+#define FR_VERSION           "1.0.3"
 #define FR_PREFS_DOMAIN      "com.starmoor.facerotate"
 #define FR_PREFS_PATH        "/var/mobile/Library/Preferences/com.starmoor.facerotate.plist"
 
@@ -53,7 +53,7 @@ enum {
 #define FRMIN_ENTER_ANGLE     35
 #define FRMAX_ENTER_ANGLE     75
 #define FRSTEP_ENTER_ANGLE    5
-#define FRDEF_ENTER_ANGLE     50
+#define FRDEF_ENTER_ANGLE     65
 
 #define FRMIN_HYSTERESIS      5
 #define FRMAX_HYSTERESIS      25

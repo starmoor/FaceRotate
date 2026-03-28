@@ -686,9 +686,9 @@ static void FRWritePrefValue(CFStringRef key, CFPropertyListRef value) {
 - (void)confirmResetDefaults:(id)spec {
     UIAlertController *alert = [UIAlertController
         alertControllerWithTitle:FRLoc(@"恢复默认参数？", @"Reset Tuning Parameters?", @"Сбросить параметры?")
-                         message:FRLoc(@"将横屏触发角 (50°)、退回滞回 (15°) 与防抖延迟 (80 ms) 恢复为默认推荐值。应用黑名单与语言设置保留不变。",
-                                       @"Resets Trigger Angle (50°), Hysteresis (15°), and Debounce Delay (80 ms) to recommended defaults. App blacklist and language remain unchanged.",
-                                       @"Сбросит угол входа (50°), гистерезис (15°) и задержку (80 мс) к значениям по умолчанию. Чёрный список и язык сохранятся.")
+                         message:FRLoc(@"将横屏触发角 (65°)、退回滞回 (15°) 与防抖延迟 (80 ms) 恢复为默认推荐值。应用黑名单与语言设置保留不变。",
+                                       @"Resets Trigger Angle (65°), Hysteresis (15°), and Debounce Delay (80 ms) to recommended defaults. App blacklist and language remain unchanged.",
+                                       @"Сбросит угол входа (65°), гистерезис (15°) и задержку (80 мс) к значениям по умолчанию. Чёрный список и язык сохранятся.")
                   preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:FRLoc(@"取消", @"Cancel", @"Отмена")
                                               style:UIAlertActionStyleCancel

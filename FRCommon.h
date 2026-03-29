@@ -8,7 +8,7 @@
 #include <stdint.h>
 #include <math.h>
 
-#define FR_VERSION           "1.0.3"
+#define FR_VERSION           "1.0.4"
 #define FR_PREFS_DOMAIN      "com.starmoor.facerotate"
 #define FR_PREFS_PATH        "/var/mobile/Library/Preferences/com.starmoor.facerotate.plist"
 

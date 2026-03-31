@@ -64,6 +64,16 @@ static void DisplayStatusNote(CFNotificationCenterRef c, void *o, CFStringRef n,
     FRArbiterHandleDisplayStatusChanged();
 }
 
+static void DiagRequestNote(CFNotificationCenterRef c, void *o, CFStringRef n,
+                            const void *obj, CFDictionaryRef ui) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        FRDumpDiagSnapshot(FRArbiterCurrentOverrideOri(),
+                           FRArbiterLastRawNonFlat(),
+                           FRArbiterIsPollInFlight(),
+                           FRArbiterTrackedCount());
+    });
+}
+
 #pragma mark - Hook Group: iOS 16–17 TraitsArbiter
 
 %group TraitsArbiterPath
@@ -211,6 +221,9 @@ static void DisplayStatusNote(CFNotificationCenterRef c, void *o, CFStringRef n,
                                     CFNotificationSuspensionBehaviorDeliverImmediately);
     CFNotificationCenterAddObserver(dc, NULL, DisplayStatusNote,
                                     CFSTR("com.apple.iokit.hid.displayStatus"), NULL,
+                                    CFNotificationSuspensionBehaviorDeliverImmediately);
+    CFNotificationCenterAddObserver(dc, NULL, DiagRequestNote,
+                                    CFSTR(FR_NOTE_DIAG_REQ), NULL,
                                     CFNotificationSuspensionBehaviorDeliverImmediately);
 
     FRPublishRuntimeState(YES);

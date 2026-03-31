@@ -17,7 +17,9 @@
 #define FR_NOTE_STATUS_REQ    "com.starmoor.facerotate.statusreq"    // Prefs -> SB：请求立刻刷新状态位掩码
 #define FR_NOTE_RUNTIME_STATE "com.starmoor.facerotate.state"        // SB -> Prefs：64-bit 运行状态位掩码
 #define FR_NOTE_LAST_SAMPLE   "com.starmoor.facerotate.sample"       // SB -> Prefs：64-bit 最近一次采样结果
+#define FR_NOTE_DIAG_REQ      "com.starmoor.facerotate.diag"         // AI/CLI -> SB：按需导出运行态 JSON 快照
 #define FR_NOTE_LANG_CHANGED  "com.starmoor.facerotate.langchanged"  // 进程内：语言切换同步刷新
+#define FR_DIAG_SNAPSHOT_PATH "/tmp/facerotate_diag.json"
 
 // FR_NOTE_RUNTIME_STATE 位掩码
 #define FRSTATE_SB_ALIVE       (1ULL << 0) // SpringBoard 注入存活

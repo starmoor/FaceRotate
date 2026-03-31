@@ -36,6 +36,8 @@ void FRUpdateSceneOrientationMask(NSString *bundleID, NSUInteger mask, long long
 
 void FRPublishRuntimeState(BOOL force);
 void FRPublishLastSample(uint8_t status, uint8_t outOri, uint8_t rawOri, double roll, int latencyMs);
+NSString *FRCurrentBypassReason(void);
+void FRDumpDiagSnapshot(long long overrideOri, long long lastRawNonFlat, BOOL pollInFlight, NSUInteger trackedArbiters);
 
 typedef void (^FRPrefsReloadHandler)(BOOL oldEnabled, BOOL tuningChanged);
 void FRReloadPrefsLiveAsync(BOOL isStartup, FRPrefsReloadHandler onApplied);

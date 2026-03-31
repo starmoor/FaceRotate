@@ -2,6 +2,7 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
+#import <os/log.h>
 #import <dlfcn.h>
 #import <notify.h>
 #import <unistd.h>
@@ -49,9 +50,19 @@ static BOOL gAWSupported = NO;
 static BOOL gAttentionOn = NO;
 
 static uint64_t gLastPublishedState = UINT64_MAX;
+static uint64_t gLastPublishedSample = 0ULL;
 static uint32_t gSampleSeq = 0;
 
 #pragma mark - Logging (Default Off / Zero Disk I/O)
+
+static os_log_t FRLogHandle(void) {
+    static os_log_t sLog = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        sLog = os_log_create("com.starmoor.facerotate", "FaceRotate");
+    });
+    return sLog;
+}
 
 void FRLog(NSString *fmt, ...) {
     if (!gDebugLog) return;
@@ -59,8 +70,11 @@ void FRLog(NSString *fmt, ...) {
     va_start(args, fmt);
     NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:args];
     va_end(args);
+    if (!msg) return;
 
-    NSString *line = [NSString stringWithFormat:@"[%.3f] %@\n",
+    os_log(FRLogHandle(), "[FaceRotate] %{public}@", msg);
+
+    NSString *line = [NSString stringWithFormat:@"[%.3f] [FaceRotate] %@\n",
                       [[NSDate date] timeIntervalSince1970], msg];
     const char *path = jbroot("/tmp/facerotate.log");
     FILE *f = fopen(path, "a");
@@ -169,9 +183,17 @@ BOOL FRIsForegroundSceneLandscapeOnly(void) {
     return (supportsLandscape && !supportsPortrait);
 }
 
+NSString *FRCurrentBypassReason(void) {
+    if (!gConfig.enabled) return @"disabled";
+    if (FRIsUserPortraitLocked()) return @"portrait_lock";
+    if (FRIsScreenLockedOrOff()) return @"screen_locked";
+    if (FRIsForegroundBlacklisted()) return @"blacklisted_fg";
+    if (FRIsForegroundSceneLandscapeOnly()) return @"landscape_only_scene";
+    return @"none";
+}
+
 BOOL FRShouldBypassFaceRotate(void) {
-    return !gConfig.enabled || FRIsUserPortraitLocked() || FRIsScreenLockedOrOff() ||
-           FRIsForegroundBlacklisted() || FRIsForegroundSceneLandscapeOnly();
+    return ![FRCurrentBypassReason() isEqualToString:@"none"];
 }
 
 #pragma mark - Darwin Telemetry
@@ -212,7 +234,87 @@ void FRPublishLastSample(uint8_t status, uint8_t outOri, uint8_t rawOri, double 
 
     gSampleSeq++;
     uint64_t packed = FRPackSample(status, outOri, rawOri, roll, latencyMs, gSampleSeq);
+    gLastPublishedSample = packed;
     notify_set_state(tok, packed);
+}
+
+static NSString *FRSampleStatusName(uint8_t st) {
+    switch (st) {
+        case FRSampleStatusValid:        return @"valid";
+        case FRSampleStatusNoFace:       return @"no_face";
+        case FRSampleStatusObstructed:   return @"obstructed";
+        case FRSampleStatusUpsideDown:   return @"upside_down";
+        case FRSampleStatusAttentionOff: return @"attention_off";
+        default:                         return @"none";
+    }
+}
+
+void FRDumpDiagSnapshot(long long overrideOri, long long lastRawNonFlat, BOOL pollInFlight, NSUInteger trackedArbiters) {
+    @autoreleasepool {
+        NSString *fgBid = FRCurrentForegroundBundleID() ?: @"";
+        NSNumber *fgMask = fgBid.length > 0 ? gSceneMaskByBundleID[fgBid] : nil;
+        FRSampleInfo sample = {0};
+        BOOL hasSample = FRUnpackSample(gLastPublishedSample, &sample);
+        NSDictionary *sampleDict = hasSample ? @{
+            @"status": FRSampleStatusName(sample.status),
+            @"outOri": @(sample.outOri),
+            @"rawOri": @(sample.rawOri),
+            @"rollDeg": @(sample.roll),
+            @"latencyMs": @(sample.latencyMs),
+            @"seq": @(sample.seq),
+        } : @{ @"status": @"none" };
+
+        NSArray<NSString *> *blk = [[gBlacklistSet allObjects] sortedArrayUsingSelector:@selector(compare:)] ?: @[];
+        NSDictionary *payload = @{
+            @"version": @FR_VERSION,
+            @"pid": @(getpid()),
+            @"timestamp": @((long long)[[NSDate date] timeIntervalSince1970]),
+            @"path": gUsingLegacyPath ? @"LegacyOrientationPath" : @"TraitsArbiterPath",
+            @"trackedArbiters": @(trackedArbiters),
+            @"bypassReason": FRCurrentBypassReason(),
+            @"state": @{
+                @"sbAlive": @YES,
+                @"enabled": @(gConfig.enabled),
+                @"awSupported": @(gAWSupported),
+                @"attentionOn": @(gAttentionOn),
+                @"screenLocked": @(FRIsScreenLockedOrOff()),
+                @"portraitLock": @(FRIsUserPortraitLocked()),
+                @"blacklistedFg": @(FRIsForegroundBlacklisted()),
+                @"landscapeOnlyScene": @(FRIsForegroundSceneLandscapeOnly()),
+            },
+            @"foreground": @{
+                @"bundleId": fgBid,
+                @"sceneMaskHex": fgMask ? [NSString stringWithFormat:@"0x%lx", (unsigned long)fgMask.unsignedIntegerValue] : @"unknown",
+            },
+            @"arbiter": @{
+                @"overrideOri": @(overrideOri),
+                @"lastRawNonFlat": @(lastRawNonFlat),
+                @"pollInFlight": @(pollInFlight),
+            },
+            @"config": @{
+                @"enterAngle": @(gConfig.enterAngle),
+                @"hysteresis": @(gConfig.hysteresis),
+                @"exitAngle": @(FRComputeExitAngle(gConfig.enterAngle, gConfig.hysteresis)),
+                @"debounceMs": @(gConfig.debounceMs),
+                @"pollTimeoutMs": @(gConfig.pollTimeoutMs),
+                @"debugLog": @(gConfig.debugLog),
+                @"blacklist": blk,
+            },
+            @"lastSample": sampleDict,
+        };
+
+        NSError *err = nil;
+        NSData *json = [NSJSONSerialization dataWithJSONObject:payload
+                                                       options:NSJSONWritingPrettyPrinted | NSJSONWritingSortedKeys
+                                                         error:&err];
+        if (!json || err) return;
+
+        const char *jbPath = jbroot(FR_DIAG_SNAPSHOT_PATH);
+        NSString *target = jbPath ? [NSString stringWithUTF8String:jbPath] : @FR_DIAG_SNAPSHOT_PATH;
+        if (![json writeToFile:target atomically:YES]) {
+            [json writeToFile:@FR_DIAG_SNAPSHOT_PATH atomically:YES];
+        }
+    }
 }
 
 #pragma mark - Preferences Loading & Hot Reload

@@ -1,6 +1,6 @@
 # FaceRotate（随脸旋转）
 
-[English](#english)
+[English](#english) · [截图](#截图--screenshots)
 
 躺着刷手机时重力感应动不动乱转，只好常年锁死竖屏，让系统的自动旋转形同虚设？
 
@@ -23,6 +23,8 @@
 <a id="english"></a>
 
 ## English
+
+[Screenshots](#截图--screenshots)
 
 Keep Portrait Orientation Lock on 24/7 because auto-rotate goes haywire the moment you lie on your side in bed?
 

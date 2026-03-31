@@ -60,7 +60,7 @@ THEOS=~/theos-roothide make package THEOS_PACKAGE_SCHEME=rootless
 
 ## 截图 / Screenshots
 
-<p><img src="docs/screenshot-1.jpg" width="320" alt="FaceRotate settings: master switch, live status, app blacklist, detection tuning sliders"> <img src="docs/screenshot-2.jpg" width="320" alt="FaceRotate settings: debug log toggle, language, About, privacy note"></p>
+<p><img src="docs/screenshot-1.png" width="340" alt="FaceRotate settings: master switch, live status, app blacklist, detection tuning sliders"> <img src="docs/screenshot-2.png" width="340" alt="FaceRotate settings: debug log toggle, language, About, privacy note"></p>
 
 ## 反馈 / Support
 

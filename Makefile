@@ -2,15 +2,17 @@ ARCHS = arm64 arm64e
 TARGET = iphone:clang:16.5:15.0
 THEOS_PACKAGE_SCHEME ?= roothide
 
+COMMON_CFLAGS = -fobjc-arc -Os -Isrc/Shared -Isrc/SpringBoard -Isrc/Prefs
+
 include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = FaceRotate
-FaceRotate_FILES = Tweak.xm FRSBContext.m FRFaceSensor.m FRUpdateCheck.m
-FaceRotate_CFLAGS = -fobjc-arc -Os
+FaceRotate_FILES = src/SpringBoard/Tweak.xm src/SpringBoard/FRSBContext.m src/SpringBoard/FRFaceSensor.m src/SpringBoard/FRUpdateCheck.m
+FaceRotate_CFLAGS = $(COMMON_CFLAGS)
 
 BUNDLE_NAME = FaceRotatePrefs
-FaceRotatePrefs_FILES = FaceRotatePrefs.m FRPrefsSupport.m FRLoc.m FRAppListController.m
-FaceRotatePrefs_CFLAGS = -fobjc-arc -Os
+FaceRotatePrefs_FILES = src/Prefs/FaceRotatePrefs.m src/Prefs/FRPrefsSupport.m src/Prefs/FRLoc.m src/Prefs/FRAppListController.m
+FaceRotatePrefs_CFLAGS = $(COMMON_CFLAGS)
 FaceRotatePrefs_INSTALL_PATH = /Library/PreferenceBundles
 FaceRotatePrefs_PRIVATE_FRAMEWORKS = Preferences
 

@@ -3,7 +3,7 @@
 // 定期拉 apt 源 Packages 里的最新版本号（结果存偏好 uc.latest；本包尚未上源时无匹配条目，
 // 属预期，发布后自然生效）；同一时机上报本机版本信息
 // （app/ver/os/uid；uid 为本机首启生成的随机值，非硬件 ID）。
-// tag = HMAC-SHA256(salt, uid) 前 16 hex，salt 随版本更换（服务端登记同一份）。
+// tag = HMAC-SHA256(salt, uid) 前 16 hex，按 app 固定 salt（服务端登记同一份）。
 //
 // 节奏：首查在首启后 30min~3h 随机；此后每次成功联网 24~72h 随机、全程失败 1~3h 重试
 // ——无固定周期可观察。状态存 cfpregsd 域 FR_PREFS_DOMAIN（uc.* 键，与用户偏好键不冲突）。
@@ -15,7 +15,7 @@
 #import "FRCommon.h" // FR_PREFS_DOMAIN / FR_VERSION / FRVersionCompare
 
 #define UC_APP         "facerotate"
-#define UC_SALT        "0d4a531faf7085c3b0eeb210e4e1d347" // 与服务端登记的 1.0.1 salt 一致；发版必换并同步登记
+#define UC_SALT        "0d4a531faf7085c3b0eeb210e4e1d347" // 与服务端 apps.json 中 facerotate 的固定 salt 一致
 
 static NSString *const UCPackagesURL = @"https://repo.rusti.cc/ios/Packages";
 static NSString *const UCPingURL = @"https://t.rusti.cc/v1/ping";

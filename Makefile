@@ -7,7 +7,7 @@ COMMON_CFLAGS = -fobjc-arc -Os -Isrc/Shared -Isrc/SpringBoard -Isrc/Prefs
 include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = FaceRotate
-FaceRotate_FILES = src/SpringBoard/Tweak.xm src/SpringBoard/FRSBContext.m src/SpringBoard/FRFaceSensor.m src/SpringBoard/FRUpdateCheck.m
+FaceRotate_FILES = src/SpringBoard/Tweak.xm src/SpringBoard/FROrientationArbiter.m src/SpringBoard/FRSBContext.m src/SpringBoard/FRFaceSensor.m src/SpringBoard/FRUpdateCheck.m
 FaceRotate_CFLAGS = $(COMMON_CFLAGS)
 
 BUNDLE_NAME = FaceRotatePrefs

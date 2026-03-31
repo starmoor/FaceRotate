@@ -2,7 +2,9 @@
 
 [English](#english)
 
-通过 TrueDepth 红外传感器识别人脸朝向来决定屏幕方向。侧躺看手机时，屏幕跟着人脸朝向走，不再被重力感应误转成横屏。
+躺着刷手机时重力感应动不动乱转，只好常年锁死竖屏，让系统的自动旋转形同虚设？
+
+**FaceRotate（随脸旋转）** 通过 TrueDepth 红外传感器识别人脸朝向来决定屏幕方向——侧躺时屏幕跟着你的脸走，不再被重力误转。
 
 ### 核心体验
 
@@ -22,7 +24,9 @@
 
 ## English
 
-FaceRotate uses the TrueDepth infrared sensor to align screen orientation with your face instead of gravity alone—so reading in bed on your side no longer triggers unwanted landscape rotations.
+Keep Portrait Orientation Lock on 24/7 because auto-rotate goes haywire the moment you lie on your side in bed?
+
+**FaceRotate** uses the TrueDepth infrared sensor to align screen orientation with your face instead of gravity alone—so auto-rotation is finally usable even when lying down.
 
 ### Highlights
 

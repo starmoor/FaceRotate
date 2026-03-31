@@ -1,12 +1,12 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
-#import <objc/runtime.h>
 #import <objc/message.h>
 #include <notify.h>
 #import <roothide.h>
 
 #include "FRCommon.h"
-#include "FRLoc.h"
+#import "FRLoc.h"
+#import "FRPrefsSupport.h"
 #import "FRAppListController.h"
 
 @interface PSListController : UIViewController {
@@ -24,101 +24,6 @@
 - (NSIndexPath *)indexPathForSpecifier:(id)specifier;
 - (UITableView *)table;
 @end
-
-enum {
-    kFRGroupCell      = 0,
-    kFRTitleValueCell = 4,
-    kFRSliderCell     = 5,
-    kFRSwitchCell     = 6,
-    kFRButtonCell     = 13,
-};
-
-#pragma mark - PSSpecifier / Runtime Helpers
-
-static inline NSString *FRSpecIdent(id sp) {
-    if (!sp) return nil;
-    if ([sp respondsToSelector:@selector(identifier)]) {
-        return ((id (*)(id, SEL))objc_msgSend)(sp, @selector(identifier));
-    }
-    if ([sp respondsToSelector:@selector(propertyForKey:)]) {
-        return ((id (*)(id, SEL, id))objc_msgSend)(sp, @selector(propertyForKey:), @"id");
-    }
-    return nil;
-}
-
-static inline void FRSpecSetProp(id sp, id val, NSString *key) {
-    if (sp && [sp respondsToSelector:@selector(setProperty:forKey:)]) {
-        ((void (*)(id, SEL, id, id))objc_msgSend)(sp, @selector(setProperty:forKey:), val, key);
-    }
-}
-
-static inline IMP FRSuperIMP(Class cls, SEL sel) {
-    for (Class s = class_getSuperclass(cls); s; s = class_getSuperclass(s)) {
-        Method m = class_getInstanceMethod(s, sel);
-        if (m) return method_getImplementation(m);
-    }
-    return NULL;
-}
-
-static id FRMakeSpec(NSString *name, id target, SEL setSel, SEL getSel, long cellType, NSString *ident) {
-    Class specCls = objc_getClass("PSSpecifier");
-    if (!specCls) return nil;
-    id sp = ((id (*)(Class, SEL, id, id, SEL, SEL, Class, long, BOOL))objc_msgSend)(
-        specCls,
-        @selector(preferenceSpecifierNamed:target:set:get:detail:cell:edit:),
-        name, target, setSel, getSel, Nil, cellType, NO);
-    if (sp && ident) {
-        FRSpecSetProp(sp, ident, @"id");
-    }
-    return sp;
-}
-
-static id FRMakeGroupSpec(NSString *ident, NSString *name, NSString *footer) {
-    Class specCls = objc_getClass("PSSpecifier");
-    if (!specCls) return nil;
-    id grp = ((id (*)(Class, SEL, id, id))objc_msgSend)(
-        specCls, @selector(groupSpecifierWithID:name:), ident, name);
-    if (grp && footer) {
-        FRSpecSetProp(grp, footer, @"footerText");
-    }
-    return grp;
-}
-
-#pragma mark - Prefs I/O
-
-static int FRReadPrefInt(CFStringRef key, int defVal, int lo, int hi) {
-    CFPropertyListRef v = CFPreferencesCopyAppValue(key, CFSTR(FR_PREFS_DOMAIN));
-    if (!v) return defVal;
-    id obj = CFBridgingRelease(v);
-    if ([obj respondsToSelector:@selector(intValue)]) {
-        return FRClampInt([obj intValue], lo, hi);
-    }
-    return defVal;
-}
-
-static BOOL FRReadPrefBool(CFStringRef key, BOOL defVal) {
-    CFPropertyListRef v = CFPreferencesCopyAppValue(key, CFSTR(FR_PREFS_DOMAIN));
-    if (!v) return defVal;
-    id obj = CFBridgingRelease(v);
-    if ([obj respondsToSelector:@selector(boolValue)]) {
-        return [obj boolValue];
-    }
-    return defVal;
-}
-
-static NSUInteger FRReadBlacklistCount(void) {
-    CFPropertyListRef v = CFPreferencesCopyAppValue(CFSTR(FRKEY_BLACKLIST), CFSTR(FR_PREFS_DOMAIN));
-    if (!v) return FRDefaultBlacklist().count;
-    id obj = CFBridgingRelease(v);
-    return [obj isKindOfClass:[NSArray class]] ? [(NSArray *)obj count] : FRDefaultBlacklist().count;
-}
-
-static void FRWritePrefValue(CFStringRef key, CFPropertyListRef value) {
-    CFPreferencesSetValue(key, value, CFSTR(FR_PREFS_DOMAIN),
-                          kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    CFPreferencesAppSynchronize(CFSTR(FR_PREFS_DOMAIN));
-    notify_post(FR_NOTE_PREFS_CHANGED);
-}
 
 #pragma mark - FRRootListController
 
@@ -293,15 +198,17 @@ static void FRWritePrefValue(CFStringRef key, CFPropertyListRef value) {
     }
 }
 
+#pragma mark - Specifiers
+
 - (NSString *)tuningFooterText {
     int enterA = FRReadPrefInt(CFSTR(FRKEY_ENTER_ANGLE), FRDEF_ENTER_ANGLE, FRMIN_ENTER_ANGLE, FRMAX_ENTER_ANGLE);
     int hyst = FRReadPrefInt(CFSTR(FRKEY_HYSTERESIS), FRDEF_HYSTERESIS, FRMIN_HYSTERESIS, FRMAX_HYSTERESIS);
     int exitA = FRComputeExitAngle(enterA, hyst);
     int deb = FRReadPrefInt(CFSTR(FRKEY_DEBOUNCE_MS), FRDEF_DEBOUNCE_MS, FRMIN_DEBOUNCE_MS, FRMAX_DEBOUNCE_MS);
     return [NSString stringWithFormat:FRLoc(
-        @"当前生效：|roll| ≥ %d° 进入横屏，≤ %d° 退回竖屏；设备方向变化后延迟 %d ms 采样（默认即最佳，通常无需调整）。",
-        @"Effective: enter landscape at |roll| ≥ %d°, return to portrait at ≤ %d°; %d ms debounce before IR poll (defaults are optimal).",
-        @"Сейчас: альбом при |roll| ≥ %d°, портрет при ≤ %d°; задержка %d мс перед ИК-опросом (значения по умолчанию оптимальны)."),
+        @"横屏 ≥ %d° · 竖屏 ≤ %d° · 防抖 %d ms",
+        @"Landscape ≥ %d° · Portrait ≤ %d° · Debounce %d ms",
+        @"Альбом ≥ %d° · Портрет ≤ %d° · Задержка %d мс"),
         enterA, exitA, deb];
 }
 
@@ -309,27 +216,34 @@ static void FRWritePrefValue(CFStringRef key, CFPropertyListRef value) {
     id btn = FRMakeSpec(
         FRLoc(@"前往开启「注视感知功能」", @"Open Attention Aware Settings", @"Включить «Распознавание внимания»"),
         self, NULL, NULL, kFRButtonCell, @"FR_SPEC_ATTENTION_BTN");
-    if (btn) {
-        if ([btn respondsToSelector:@selector(setButtonAction:)]) {
-            ((void (*)(id, SEL, SEL))objc_msgSend)(btn, @selector(setButtonAction:), @selector(openAttentionSettings:));
-        } else {
-            FRSpecSetProp(btn, NSStringFromSelector(@selector(openAttentionSettings:)), @"action");
-        }
-    }
+    FRSetButtonAction(btn, @selector(openAttentionSettings:));
     return btn;
+}
+
+- (id)buildSliderSpecWithID:(NSString *)ident min:(int)minV max:(int)maxV def:(int)defV
+                        set:(SEL)setSel get:(SEL)getSel {
+    id slider = FRMakeSpec(@"", self, setSel, getSel, kFRSliderCell, ident);
+    if (slider) {
+        FRSpecSetProp(slider, @(minV), @"min");
+        FRSpecSetProp(slider, @(maxV), @"max");
+        FRSpecSetProp(slider, @(defV), @"default");
+        FRSpecSetProp(slider, @NO, @"showValue");
+        FRSpecSetProp(slider, @YES, @"isContinuous");
+    }
+    return slider;
 }
 
 - (NSArray *)specifiers {
     if (!_specifiers) {
         NSMutableArray *arr = [NSMutableArray array];
 
-        // 1. 总开关与运行状态组
+        // 1. 总开关与运行状态
         id mainGrp = FRMakeGroupSpec(
             @"FR_GRP_MAIN",
-            FRLoc(@"核心开关与状态", @"Core & Live Status", @"Основные и статус"),
-            FRLoc(@"竖排方向锁定开启时本插件自动旁观；锁屏或息屏时停止感知，零待机耗电。",
-                  @"Stays passive when Portrait Orientation Lock is enabled; pauses on lock/screen-off for zero standby drain.",
-                  @"Не вмешивается при блокировке ориентации; отключается на экране блокировки — нулевой расход батареи."));
+            FRLoc(@"核心开关与状态", @"Status", @"Статус"),
+            FRLoc(@"竖排锁定时自动停用，锁屏与息屏不采样。",
+                  @"Passive when Portrait Lock is on; pauses when locked or screen off.",
+                  @"Неактивно при блокировке ориентации и выключенном экране."));
         if (mainGrp) [arr addObject:mainGrp];
 
         id enableSpec = FRMakeSpec(
@@ -358,13 +272,13 @@ static void FRWritePrefValue(CFStringRef key, CFPropertyListRef value) {
             kFRTitleValueCell, @"FR_SPEC_SAMPLE");
         if (sampleSpec) [arr addObject:sampleSpec];
 
-        // 2. 应用黑名单组
+        // 2. 应用例外
         id blkGrp = FRMakeGroupSpec(
             @"FR_GRP_BLACKLIST",
             FRLoc(@"应用例外", @"App Exceptions", @"Исключения"),
-            FRLoc(@"黑名单内的应用（如相机）将跳过人脸判断，始终使用系统原生重力旋转。",
-                  @"Blacklisted apps (e.g. Camera) bypass face detection and always use native gravity rotation.",
-                  @"Приложения из списка (напр. Камера) пропускают ИК-опрос и используют обычный датчик."));
+            FRLoc(@"黑名单应用始终使用系统重力旋转。",
+                  @"Blacklisted apps always use native gravity rotation.",
+                  @"Выбранные приложения всегда используют обычный датчик."));
         if (blkGrp) [arr addObject:blkGrp];
 
         id blkSpec = FRMakeSpec(
@@ -373,89 +287,63 @@ static void FRWritePrefValue(CFStringRef key, CFPropertyListRef value) {
             kFRTitleValueCell, @"FR_SPEC_BLACKLIST");
         if (blkSpec) [arr addObject:blkSpec];
 
-        // 3. 检测参数组
+        // 3. 检测参数
         id tuneGrp = FRMakeGroupSpec(
             @"FR_GRP_TUNING",
             FRLoc(@"检测参数", @"Detection Tuning", @"Параметры опроса"),
             [self tuningFooterText]);
         if (tuneGrp) [arr addObject:tuneGrp];
 
-        // 横屏触发角度
         id enterValSpec = FRMakeSpec(
             FRLoc(@"横屏触发角度", @"Landscape Trigger Angle", @"Угол входа в альбом"),
             self, NULL, @selector(getEnterAngleText:),
             kFRTitleValueCell, @"FR_SPEC_ENTER_VAL");
         if (enterValSpec) [arr addObject:enterValSpec];
 
-        id enterSlider = FRMakeSpec(
-            @"", self, @selector(setEnterAngleValue:specifier:), @selector(getEnterAngleValue:),
-            kFRSliderCell, @"FR_SPEC_ENTER_SLIDER");
-        if (enterSlider) {
-            FRSpecSetProp(enterSlider, @(FRMIN_ENTER_ANGLE), @"min");
-            FRSpecSetProp(enterSlider, @(FRMAX_ENTER_ANGLE), @"max");
-            FRSpecSetProp(enterSlider, @(FRDEF_ENTER_ANGLE), @"default");
-            FRSpecSetProp(enterSlider, @NO, @"showValue");
-            FRSpecSetProp(enterSlider, @YES, @"isContinuous");
-            [arr addObject:enterSlider];
-        }
+        id enterSlider = [self buildSliderSpecWithID:@"FR_SPEC_ENTER_SLIDER"
+                                                 min:FRMIN_ENTER_ANGLE max:FRMAX_ENTER_ANGLE def:FRDEF_ENTER_ANGLE
+                                                 set:@selector(setEnterAngleValue:specifier:)
+                                                 get:@selector(getEnterAngleValue:)];
+        if (enterSlider) [arr addObject:enterSlider];
 
-        // 退回竖屏滞回
         id hystValSpec = FRMakeSpec(
             FRLoc(@"退回竖屏滞回", @"Hysteresis Margin", @"Гистерезис возврата"),
             self, NULL, @selector(getHysteresisText:),
             kFRTitleValueCell, @"FR_SPEC_HYST_VAL");
         if (hystValSpec) [arr addObject:hystValSpec];
 
-        id hystSlider = FRMakeSpec(
-            @"", self, @selector(setHysteresisValue:specifier:), @selector(getHysteresisValue:),
-            kFRSliderCell, @"FR_SPEC_HYST_SLIDER");
-        if (hystSlider) {
-            FRSpecSetProp(hystSlider, @(FRMIN_HYSTERESIS), @"min");
-            FRSpecSetProp(hystSlider, @(FRMAX_HYSTERESIS), @"max");
-            FRSpecSetProp(hystSlider, @(FRDEF_HYSTERESIS), @"default");
-            FRSpecSetProp(hystSlider, @NO, @"showValue");
-            FRSpecSetProp(hystSlider, @YES, @"isContinuous");
-            [arr addObject:hystSlider];
-        }
+        id hystSlider = [self buildSliderSpecWithID:@"FR_SPEC_HYST_SLIDER"
+                                                min:FRMIN_HYSTERESIS max:FRMAX_HYSTERESIS def:FRDEF_HYSTERESIS
+                                                set:@selector(setHysteresisValue:specifier:)
+                                                get:@selector(getHysteresisValue:)];
+        if (hystSlider) [arr addObject:hystSlider];
 
-        // 采样防抖延迟
         id debValSpec = FRMakeSpec(
             FRLoc(@"采样防抖延迟", @"Debounce Delay", @"Задержка опроса"),
             self, NULL, @selector(getDebounceText:),
             kFRTitleValueCell, @"FR_SPEC_DEBOUNCE_VAL");
         if (debValSpec) [arr addObject:debValSpec];
 
-        id debSlider = FRMakeSpec(
-            @"", self, @selector(setDebounceValue:specifier:), @selector(getDebounceValue:),
-            kFRSliderCell, @"FR_SPEC_DEBOUNCE_SLIDER");
-        if (debSlider) {
-            FRSpecSetProp(debSlider, @(FRMIN_DEBOUNCE_MS), @"min");
-            FRSpecSetProp(debSlider, @(FRMAX_DEBOUNCE_MS), @"max");
-            FRSpecSetProp(debSlider, @(FRDEF_DEBOUNCE_MS), @"default");
-            FRSpecSetProp(debSlider, @NO, @"showValue");
-            FRSpecSetProp(debSlider, @YES, @"isContinuous");
-            [arr addObject:debSlider];
-        }
+        id debSlider = [self buildSliderSpecWithID:@"FR_SPEC_DEBOUNCE_SLIDER"
+                                               min:FRMIN_DEBOUNCE_MS max:FRMAX_DEBOUNCE_MS def:FRDEF_DEBOUNCE_MS
+                                               set:@selector(setDebounceValue:specifier:)
+                                               get:@selector(getDebounceValue:)];
+        if (debSlider) [arr addObject:debSlider];
 
-        // 恢复默认参数按钮
         id resetBtn = FRMakeSpec(
             FRLoc(@"恢复默认参数", @"Reset Defaults", @"Сбросить параметры"),
             self, NULL, NULL, kFRButtonCell, @"FR_SPEC_RESET_BTN");
         if (resetBtn) {
-            if ([resetBtn respondsToSelector:@selector(setButtonAction:)]) {
-                ((void (*)(id, SEL, SEL))objc_msgSend)(resetBtn, @selector(setButtonAction:), @selector(confirmResetDefaults:));
-            } else {
-                FRSpecSetProp(resetBtn, NSStringFromSelector(@selector(confirmResetDefaults:)), @"action");
-            }
+            FRSetButtonAction(resetBtn, @selector(confirmResetDefaults:));
             [arr addObject:resetBtn];
         }
 
-        // 4. 更多组（调试日志 / 语言 / 关于）
+        // 4. 更多
         const char *logPath = jbroot("/tmp/facerotate.log");
         NSString *moreFooter = [NSString stringWithFormat:FRLoc(
-            @"隐私说明：面部姿态数据仅在内存中瞬时使用，绝不落盘、不上报。调试日志默认关闭；开启后写至 %s。",
-            @"Privacy: Face orientation metadata is evaluated ephemerally in memory and never saved or uploaded. Debug logging is off by default; when enabled, logs write to %s.",
-            @"Приватность: данные о наклоне лица обрабатываются только в памяти, не сохраняются и не отправляются. Логирование выкл. по умолчанию; при вкл. пишется в %s."),
+            @"面部姿态仅在内存中计算，不落盘、不上传。日志路径：%s",
+            @"Face pose is processed in memory only. Log path: %s",
+            @"Положение лица обрабатывается только в памяти. Лог: %s"),
             logPath ?: "/tmp/facerotate.log"];
         id moreGrp = FRMakeGroupSpec(@"FR_GRP_MORE", FRLoc(@"更多", @"More", @"Дополнительно"), moreFooter);
         if (moreGrp) [arr addObject:moreGrp];
@@ -493,8 +381,7 @@ static void FRWritePrefValue(CFStringRef key, CFPropertyListRef value) {
 }
 
 - (void)setEnabled:(id)val specifier:(id)spec {
-    BOOL en = [val boolValue];
-    FRWritePrefValue(CFSTR(FRKEY_ENABLED), en ? kCFBooleanTrue : kCFBooleanFalse);
+    FRWritePrefValue(CFSTR(FRKEY_ENABLED), [val boolValue] ? kCFBooleanTrue : kCFBooleanFalse);
     __weak typeof(self) weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(120 * NSEC_PER_MSEC)),
                    dispatch_get_main_queue(), ^{
@@ -507,64 +394,15 @@ static void FRWritePrefValue(CFStringRef key, CFPropertyListRef value) {
 }
 
 - (void)setDebugLog:(id)val specifier:(id)spec {
-    BOOL on = [val boolValue];
-    FRWritePrefValue(CFSTR(FRKEY_DEBUG_LOG), on ? kCFBooleanTrue : kCFBooleanFalse);
+    FRWritePrefValue(CFSTR(FRKEY_DEBUG_LOG), [val boolValue] ? kCFBooleanTrue : kCFBooleanFalse);
 }
 
 - (id)getStatusText:(id)spec {
-    uint64_t st = _lastStateBits;
-    if (!(st & FRSTATE_SB_ALIVE)) {
-        return FRLoc(@"未注入 SpringBoard", @"Not Injected", @"Не в SpringBoard");
-    }
-    if (!(st & FRSTATE_ENABLED)) {
-        return FRLoc(@"已关闭", @"Disabled", @"Выключено");
-    }
-    if (!(st & FRSTATE_AW_SUPPORTED)) {
-        return FRLoc(@"不支持 TrueDepth 红外", @"IR Sensor Unsupported", @"Нет TrueDepth ИК");
-    }
-    if (!(st & FRSTATE_ATTENTION_ON)) {
-        return FRLoc(@"需开启「注视感知功能」", @"Attention Aware Off", @"Внимание выкл.");
-    }
-    if (st & FRSTATE_PORTRAIT_LOCK) {
-        return FRLoc(@"已就绪（竖排方向锁定中）", @"Ready (Portrait Locked)", @"Пауза (блок. ориент.)");
-    }
-    if (st & FRSTATE_SCREEN_LOCKED) {
-        return FRLoc(@"已就绪（锁屏暂停）", @"Ready (Screen Locked)", @"Пауза (экран заблок.)");
-    }
-    if (st & FRSTATE_BLACKLISTED_FG) {
-        return FRLoc(@"已就绪（前台在黑名单）", @"Ready (Blacklisted App)", @"Пауза (в чёрном списке)");
-    }
-    if (st & FRSTATE_IOS15_LEGACY) {
-        return FRLoc(@"运行中（红外 · iOS 15 模式）", @"Active (IR · iOS 15)", @"Активно (ИК · iOS 15)");
-    }
-    return FRLoc(@"运行中（红外感知）", @"Active (TrueDepth IR)", @"Активно (TrueDepth ИК)");
+    return FRFormatRuntimeStatus(_lastStateBits);
 }
 
 - (id)getLastSampleText:(id)spec {
-    FRSampleInfo info;
-    if (!FRUnpackSample(_lastSamplePacked, &info)) {
-        return FRLoc(@"暂无采样", @"No sample yet", @"Нет данных");
-    }
-    switch (info.status) {
-        case FRSampleStatusValid: {
-            NSString *oriStr;
-            if (info.outOri == 1) oriStr = FRLoc(@"竖屏", @"Portrait", @"Портрет");
-            else if (info.outOri == 3) oriStr = FRLoc(@"横屏左", @"Landscape L", @"Альбом Л");
-            else if (info.outOri == 4) oriStr = FRLoc(@"横屏右", @"Landscape R", @"Альбом П");
-            else oriStr = FRLoc(@"原生重力", @"Gravity", @"Датчик");
-            return [NSString stringWithFormat:@"%@ · %+.1f° · %ums", oriStr, info.roll, info.latencyMs];
-        }
-        case FRSampleStatusNoFace:
-            return [NSString stringWithFormat:FRLoc(@"无脸/超时 → 重力 (%ums)", @"No face → Gravity (%ums)", @"Нет лица → Датчик (%ums)"), info.latencyMs];
-        case FRSampleStatusObstructed:
-            return [NSString stringWithFormat:FRLoc(@"遮挡/无效 → 重力 (%ums)", @"Obstructed → Gravity (%ums)", @"Закрыто → Датчик (%ums)"), info.latencyMs];
-        case FRSampleStatusUpsideDown:
-            return [NSString stringWithFormat:FRLoc(@"倒置回退 → 重力 (%.0f°)", @"Upside-down → Gravity (%.0f°)", @"Вверх ногами → Датчик (%.0f°)"), info.roll];
-        case FRSampleStatusAttentionOff:
-            return FRLoc(@"注视感知关闭 → 重力", @"Attention Off → Gravity", @"Внимание выкл. → Датчик");
-        default:
-            return FRLoc(@"暂无采样", @"No sample yet", @"Нет данных");
-    }
+    return FRFormatLastSample(_lastSamplePacked);
 }
 
 - (id)getBlacklistCountText:(id)spec {
@@ -572,28 +410,38 @@ static void FRWritePrefValue(CFStringRef key, CFPropertyListRef value) {
     return [NSString stringWithFormat:FRLoc(@"%lu 个应用", @"%lu apps", @"%lu прил."), (unsigned long)n];
 }
 
-// 实时局部刷新数值行文字与检测参数组 Footer（避免 reloadData 打断 UISlider 拖动手势）
+// 实时局部刷新数值行与检测参数组 Footer（避免 reloadData 打断 UISlider 拖动）
 - (void)refreshTuningRowID:(NSString *)valSpecID text:(NSString *)text {
     UITableView *tv = [self respondsToSelector:@selector(table)] ? [self table] : nil;
     id valSpec = [self specifierForID:valSpecID];
-    if (tv && valSpec) {
-        NSIndexPath *ip = [self indexPathForSpecifier:valSpec];
-        if (ip) {
-            UITableViewCell *cell = [tv cellForRowAtIndexPath:ip];
-            if (cell && cell.detailTextLabel) {
-                cell.detailTextLabel.text = text;
-                [cell setNeedsLayout];
-            }
-            UITableViewHeaderFooterView *fv = [tv footerViewForSection:ip.section];
-            NSString *footer = [self tuningFooterText];
-            id grpSpec = [self specifierForID:@"FR_GRP_TUNING"];
-            if (grpSpec) FRSpecSetProp(grpSpec, footer, @"footerText");
-            if (fv && fv.textLabel) {
-                fv.textLabel.text = footer;
-                [fv setNeedsLayout];
-            }
-        }
+    if (!tv || !valSpec) return;
+
+    NSIndexPath *ip = [self indexPathForSpecifier:valSpec];
+    if (!ip) return;
+
+    UITableViewCell *cell = [tv cellForRowAtIndexPath:ip];
+    if (cell && cell.detailTextLabel) {
+        cell.detailTextLabel.text = text;
+        [cell setNeedsLayout];
     }
+    NSString *footer = [self tuningFooterText];
+    id grpSpec = [self specifierForID:@"FR_GRP_TUNING"];
+    if (grpSpec) FRSpecSetProp(grpSpec, footer, @"footerText");
+    UITableViewHeaderFooterView *fv = [tv footerViewForSection:ip.section];
+    if (fv && fv.textLabel) {
+        fv.textLabel.text = footer;
+        [fv setNeedsLayout];
+    }
+}
+
+- (void)applySteppedPref:(CFStringRef)key raw:(double)raw min:(int)lo max:(int)hi
+                    step:(int)step def:(int)defV rowID:(NSString *)rowID fmt:(NSString *)fmt {
+    int oldV = FRReadPrefInt(key, defV, lo, hi);
+    int newV = FRRoundStepInt(raw, lo, hi, step);
+    if (newV != oldV) {
+        FRWritePrefValue(key, (__bridge CFNumberRef)@(newV));
+    }
+    [self refreshTuningRowID:rowID text:[NSString stringWithFormat:fmt, newV]];
 }
 
 - (id)getEnterAngleValue:(id)spec {
@@ -606,12 +454,9 @@ static void FRWritePrefValue(CFStringRef key, CFPropertyListRef value) {
 }
 
 - (void)setEnterAngleValue:(id)val specifier:(id)spec {
-    int oldV = FRReadPrefInt(CFSTR(FRKEY_ENTER_ANGLE), FRDEF_ENTER_ANGLE, FRMIN_ENTER_ANGLE, FRMAX_ENTER_ANGLE);
-    int newV = FRRoundStepInt([val doubleValue], FRMIN_ENTER_ANGLE, FRMAX_ENTER_ANGLE, FRSTEP_ENTER_ANGLE);
-    if (newV != oldV) {
-        FRWritePrefValue(CFSTR(FRKEY_ENTER_ANGLE), (__bridge CFNumberRef)@(newV));
-    }
-    [self refreshTuningRowID:@"FR_SPEC_ENTER_VAL" text:[NSString stringWithFormat:@"%d°", newV]];
+    [self applySteppedPref:CFSTR(FRKEY_ENTER_ANGLE) raw:[val doubleValue]
+                       min:FRMIN_ENTER_ANGLE max:FRMAX_ENTER_ANGLE step:FRSTEP_ENTER_ANGLE def:FRDEF_ENTER_ANGLE
+                     rowID:@"FR_SPEC_ENTER_VAL" fmt:@"%d°"];
 }
 
 - (id)getHysteresisValue:(id)spec {
@@ -624,12 +469,9 @@ static void FRWritePrefValue(CFStringRef key, CFPropertyListRef value) {
 }
 
 - (void)setHysteresisValue:(id)val specifier:(id)spec {
-    int oldV = FRReadPrefInt(CFSTR(FRKEY_HYSTERESIS), FRDEF_HYSTERESIS, FRMIN_HYSTERESIS, FRMAX_HYSTERESIS);
-    int newV = FRRoundStepInt([val doubleValue], FRMIN_HYSTERESIS, FRMAX_HYSTERESIS, FRSTEP_HYSTERESIS);
-    if (newV != oldV) {
-        FRWritePrefValue(CFSTR(FRKEY_HYSTERESIS), (__bridge CFNumberRef)@(newV));
-    }
-    [self refreshTuningRowID:@"FR_SPEC_HYST_VAL" text:[NSString stringWithFormat:@"%d°", newV]];
+    [self applySteppedPref:CFSTR(FRKEY_HYSTERESIS) raw:[val doubleValue]
+                       min:FRMIN_HYSTERESIS max:FRMAX_HYSTERESIS step:FRSTEP_HYSTERESIS def:FRDEF_HYSTERESIS
+                     rowID:@"FR_SPEC_HYST_VAL" fmt:@"%d°"];
 }
 
 - (id)getDebounceValue:(id)spec {
@@ -642,12 +484,9 @@ static void FRWritePrefValue(CFStringRef key, CFPropertyListRef value) {
 }
 
 - (void)setDebounceValue:(id)val specifier:(id)spec {
-    int oldV = FRReadPrefInt(CFSTR(FRKEY_DEBOUNCE_MS), FRDEF_DEBOUNCE_MS, FRMIN_DEBOUNCE_MS, FRMAX_DEBOUNCE_MS);
-    int newV = FRRoundStepInt([val doubleValue], FRMIN_DEBOUNCE_MS, FRMAX_DEBOUNCE_MS, FRSTEP_DEBOUNCE_MS);
-    if (newV != oldV) {
-        FRWritePrefValue(CFSTR(FRKEY_DEBOUNCE_MS), (__bridge CFNumberRef)@(newV));
-    }
-    [self refreshTuningRowID:@"FR_SPEC_DEBOUNCE_VAL" text:[NSString stringWithFormat:@"%d ms", newV]];
+    [self applySteppedPref:CFSTR(FRKEY_DEBOUNCE_MS) raw:[val doubleValue]
+                       min:FRMIN_DEBOUNCE_MS max:FRMAX_DEBOUNCE_MS step:FRSTEP_DEBOUNCE_MS def:FRDEF_DEBOUNCE_MS
+                     rowID:@"FR_SPEC_DEBOUNCE_VAL" fmt:@"%d ms"];
 }
 
 - (id)getLanguageValue:(id)spec {
@@ -661,34 +500,15 @@ static void FRWritePrefValue(CFStringRef key, CFPropertyListRef value) {
 #pragma mark - Actions
 
 - (void)openAttentionSettings:(id)spec {
-    NSArray<NSString *> *urls = @[
-        @"prefs:root=ACCESSIBILITY&path=FACEID_ATTENTION",
-        @"prefs:root=PASSCODE",
-    ];
-    Class wsCls = objc_getClass("LSApplicationWorkspace");
-    id ws = (wsCls && [wsCls respondsToSelector:@selector(defaultWorkspace)])
-        ? ((id (*)(Class, SEL))objc_msgSend)(wsCls, @selector(defaultWorkspace))
-        : nil;
-    if (ws && [ws respondsToSelector:@selector(openSensitiveURL:withOptions:)]) {
-        for (NSString *raw in urls) {
-            NSURL *url = [NSURL URLWithString:raw];
-            if (url && ((BOOL (*)(id, SEL, id, id))objc_msgSend)(ws, @selector(openSensitiveURL:withOptions:), url, nil)) {
-                return;
-            }
-        }
-    }
-    NSURL *appSettings = [NSURL URLWithString:UIApplicationOpenSettingsURLString];
-    if (appSettings) {
-        [[UIApplication sharedApplication] openURL:appSettings options:@{} completionHandler:nil];
-    }
+    FROpenAttentionSettings();
 }
 
 - (void)confirmResetDefaults:(id)spec {
     UIAlertController *alert = [UIAlertController
-        alertControllerWithTitle:FRLoc(@"恢复默认参数？", @"Reset Tuning Parameters?", @"Сбросить параметры?")
-                         message:FRLoc(@"将横屏触发角 (65°)、退回滞回 (15°) 与防抖延迟 (80 ms) 恢复为默认推荐值。应用黑名单与语言设置保留不变。",
-                                       @"Resets Trigger Angle (65°), Hysteresis (15°), and Debounce Delay (80 ms) to recommended defaults. App blacklist and language remain unchanged.",
-                                       @"Сбросит угол входа (65°), гистерезис (15°) и задержку (80 мс) к значениям по умолчанию. Чёрный список и язык сохранятся.")
+        alertControllerWithTitle:FRLoc(@"恢复默认参数？", @"Reset Parameters?", @"Сбросить параметры?")
+                         message:FRLoc(@"检测参数将恢复默认，不影响黑名单与语言。",
+                                       @"Resets detection parameters to defaults. Blacklist and language are kept.",
+                                       @"Сбросит параметры опроса по умолчанию. Чёрный список и язык сохранятся.")
                   preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:FRLoc(@"取消", @"Cancel", @"Отмена")
                                               style:UIAlertActionStyleCancel
@@ -697,16 +517,7 @@ static void FRWritePrefValue(CFStringRef key, CFPropertyListRef value) {
     [alert addAction:[UIAlertAction actionWithTitle:FRLoc(@"恢复默认", @"Reset", @"Сбросить")
                                               style:UIAlertActionStyleDestructive
                                             handler:^(__unused UIAlertAction *act) {
-        CFPreferencesSetValue(CFSTR(FRKEY_ENTER_ANGLE), (__bridge CFNumberRef)@(FRDEF_ENTER_ANGLE),
-                              CFSTR(FR_PREFS_DOMAIN), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-        CFPreferencesSetValue(CFSTR(FRKEY_HYSTERESIS), (__bridge CFNumberRef)@(FRDEF_HYSTERESIS),
-                              CFSTR(FR_PREFS_DOMAIN), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-        CFPreferencesSetValue(CFSTR(FRKEY_DEBOUNCE_MS), (__bridge CFNumberRef)@(FRDEF_DEBOUNCE_MS),
-                              CFSTR(FR_PREFS_DOMAIN), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-        CFPreferencesSetValue(CFSTR(FRKEY_POLL_TIMEOUT_MS), (__bridge CFNumberRef)@(FRDEF_POLL_TIMEOUT_MS),
-                              CFSTR(FR_PREFS_DOMAIN), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-        CFPreferencesAppSynchronize(CFSTR(FR_PREFS_DOMAIN));
-        notify_post(FR_NOTE_PREFS_CHANGED);
+        FRResetTuningDefaults();
         [weakSelf reloadSpecifiers];
     }]];
     [self presentViewController:alert animated:YES completion:nil];
@@ -714,10 +525,10 @@ static void FRWritePrefValue(CFStringRef key, CFPropertyListRef value) {
 
 - (void)presentAboutAlert {
     NSString *msg = FRLoc(
-        @"版本：" @FR_VERSION @"\n\n基于 TrueDepth 红外注视感知的事件驱动自动旋转插件：在竖排方向锁定关闭时，按人脸垂直方向对齐屏幕朝向，侧躺也能自然横竖切换。\n\n• 零常驻摄像头 / 无隐私绿点\n• 超时、遮挡、无脸、注视感知关闭严格回退原生重力\n• 兼容 iOS 15–17（TraitsArbiter 与传统管线）",
-        @"Version: " @FR_VERSION @"\n\nEvent-driven face-aware auto-rotation powered by TrueDepth infrared attention detection. Aligns screen orientation with your face upright axis while Portrait Lock is off.\n\n• No continuous camera stream / Zero green privacy dot\n• Strict fail-open to native gravity on timeout, obstruction, no face, or disabled Attention Aware\n• Supports iOS 15–17 (TraitsArbiter & legacy path)",
-        @"Версия: " @FR_VERSION @"\n\nСобытийный автоповорот экрана по положению лица через ИК-датчик TrueDepth. Выравнивает экран относительно лица, когда блокировка ориентации выключена.\n\n• Без постоянного потока камеры и зелёного индикатора\n• Надёжный откат к обычному датчику при таймауте, перекрытии или отсутствии лица\n• Поддержка iOS 15–17 (TraitsArbiter и классический режим)");
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:FRLoc(@"关于 FaceRotate（随脸旋转）", @"About FaceRotate", @"О FaceRotate")
+        @"版本 " @FR_VERSION @"\n\n通过 TrueDepth 红外传感器识别人脸朝向，在竖排锁定关闭时自动对齐屏幕方向。无脸、遮挡或超时自动回退原生重力。",
+        @"Version " @FR_VERSION @"\n\nAligns screen orientation to your face via the TrueDepth infrared sensor when Portrait Lock is off. Falls back to native gravity on timeout or obstruction.",
+        @"Версия " @FR_VERSION @"\n\nПоворачивает экран по положению лица через ИК-датчик TrueDepth, когда блокировка ориентации выключена. При таймауте откатывается к обычному датчику.");
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:FRLoc(@"关于随脸旋转", @"About FaceRotate", @"О FaceRotate")
                                                                    message:msg
                                                             preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:FRLoc(@"好", @"OK", @"ОК") style:UIAlertActionStyleDefault handler:nil]];
@@ -727,13 +538,12 @@ static void FRWritePrefValue(CFStringRef key, CFPropertyListRef value) {
 #pragma mark - UITableView Customization
 
 - (void)onSliderTouchUp:(UISlider *)slider {
-    NSInteger tag = slider.tag;
     int snapped = 0;
-    if (tag == 1) {
+    if (slider.tag == 1) {
         snapped = FRRoundStepInt(slider.value, FRMIN_ENTER_ANGLE, FRMAX_ENTER_ANGLE, FRSTEP_ENTER_ANGLE);
-    } else if (tag == 2) {
+    } else if (slider.tag == 2) {
         snapped = FRRoundStepInt(slider.value, FRMIN_HYSTERESIS, FRMAX_HYSTERESIS, FRSTEP_HYSTERESIS);
-    } else if (tag == 3) {
+    } else if (slider.tag == 3) {
         snapped = FRRoundStepInt(slider.value, FRMIN_DEBOUNCE_MS, FRMAX_DEBOUNCE_MS, FRSTEP_DEBOUNCE_MS);
     } else {
         return;
@@ -760,17 +570,7 @@ static void FRWritePrefValue(CFStringRef key, CFPropertyListRef value) {
     } else if ([ident isEqualToString:@"FR_SPEC_RESET_BTN"]) {
         cell.textLabel.textColor = [UIColor systemRedColor];
     } else if ([ident isEqualToString:@"FR_SPEC_STATUS"]) {
-        uint64_t st = _lastStateBits;
-        if (!(st & FRSTATE_SB_ALIVE)) {
-            cell.detailTextLabel.textColor = [UIColor systemRedColor];
-        } else if ((st & FRSTATE_ENABLED) && (st & FRSTATE_AW_SUPPORTED) && !(st & FRSTATE_ATTENTION_ON)) {
-            cell.detailTextLabel.textColor = [UIColor systemOrangeColor];
-        } else if ((st & FRSTATE_ENABLED) && (st & FRSTATE_ATTENTION_ON) &&
-                   !(st & (FRSTATE_PORTRAIT_LOCK | FRSTATE_SCREEN_LOCKED | FRSTATE_BLACKLISTED_FG))) {
-            cell.detailTextLabel.textColor = [UIColor systemGreenColor];
-        } else {
-            cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
-        }
+        cell.detailTextLabel.textColor = FRStatusDetailColor(_lastStateBits);
     } else if ([ident isEqualToString:@"FR_SPEC_ENTER_SLIDER"] ||
                [ident isEqualToString:@"FR_SPEC_HYST_SLIDER"] ||
                [ident isEqualToString:@"FR_SPEC_DEBOUNCE_SLIDER"]) {
@@ -781,8 +581,9 @@ static void FRWritePrefValue(CFStringRef key, CFPropertyListRef value) {
                 if ([ident isEqualToString:@"FR_SPEC_ENTER_SLIDER"]) slider.tag = 1;
                 else if ([ident isEqualToString:@"FR_SPEC_HYST_SLIDER"]) slider.tag = 2;
                 else slider.tag = 3;
-                [slider removeTarget:self action:@selector(onSliderTouchUp:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
-                [slider addTarget:self action:@selector(onSliderTouchUp:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
+                UIControlEvents ev = UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel;
+                [slider removeTarget:self action:@selector(onSliderTouchUp:) forControlEvents:ev];
+                [slider addTarget:self action:@selector(onSliderTouchUp:) forControlEvents:ev];
             }
         }
     }

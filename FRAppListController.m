@@ -1,9 +1,9 @@
 #import "FRAppListController.h"
 #import <objc/runtime.h>
 #import <objc/message.h>
-#include <notify.h>
 #include "FRCommon.h"
-#include "FRLoc.h"
+#import "FRLoc.h"
+#import "FRPrefsSupport.h"
 
 @interface FRAppEntry : NSObject
 @property (nonatomic, copy) NSString *bundleID;
@@ -22,34 +22,6 @@
 @property (nonatomic, strong) NSCache<NSString *, UIImage *> *iconCache;
 @property (nonatomic, assign) BOOL loading;
 @end
-
-static NSArray<NSString *> *FRReadBlacklistFromPrefs(void) {
-    CFPreferencesAppSynchronize(CFSTR(FR_PREFS_DOMAIN));
-    CFPropertyListRef val = CFPreferencesCopyAppValue(CFSTR(FRKEY_BLACKLIST), CFSTR(FR_PREFS_DOMAIN));
-    if (!val) {
-        return FRDefaultBlacklist();
-    }
-    id obj = CFBridgingRelease(val);
-    if (![obj isKindOfClass:[NSArray class]]) {
-        return FRDefaultBlacklist();
-    }
-    NSMutableArray<NSString *> *clean = [NSMutableArray array];
-    for (id item in (NSArray *)obj) {
-        if ([item isKindOfClass:[NSString class]] && [(NSString *)item length] > 0) {
-            [clean addObject:(NSString *)item];
-        }
-    }
-    return clean;
-}
-
-static void FRWriteBlacklistToPrefs(NSSet<NSString *> *set) {
-    NSArray<NSString *> *sorted = [[set allObjects] sortedArrayUsingSelector:@selector(compare:)];
-    CFPreferencesSetValue(CFSTR(FRKEY_BLACKLIST), (__bridge CFPropertyListRef)sorted,
-                          CFSTR(FR_PREFS_DOMAIN),
-                          kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    CFPreferencesAppSynchronize(CFSTR(FR_PREFS_DOMAIN));
-    notify_post(FR_NOTE_PREFS_CHANGED);
-}
 
 @implementation FRAppListController
 
@@ -70,7 +42,7 @@ static void FRWriteBlacklistToPrefs(NSSet<NSString *> *set) {
     [super viewDidLoad];
 
     self.title = FRLoc(@"应用黑名单", @"App Blacklist", @"Чёрный список");
-    self.selectedBundleIDs = [NSMutableSet setWithArray:FRReadBlacklistFromPrefs()];
+    self.selectedBundleIDs = [NSMutableSet setWithArray:FRReadBlacklistPref()];
 
     UISearchController *sc = [[UISearchController alloc] initWithSearchResultsController:nil];
     sc.searchResultsUpdater = self;
@@ -287,7 +259,7 @@ static void FRWriteBlacklistToPrefs(NSSet<NSString *> *set) {
         [self.selectedBundleIDs addObject:entry.bundleID];
     }
 
-    FRWriteBlacklistToPrefs(self.selectedBundleIDs);
+    FRWriteBlacklistPref(self.selectedBundleIDs);
     if (self.onBlacklistChanged) {
         self.onBlacklistChanged(self.selectedBundleIDs.count);
     }

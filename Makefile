@@ -5,11 +5,11 @@ THEOS_PACKAGE_SCHEME ?= roothide
 include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = FaceRotate
-FaceRotate_FILES = Tweak.xm FRUpdateCheck.m
+FaceRotate_FILES = Tweak.xm FRSBContext.m FRFaceSensor.m FRUpdateCheck.m
 FaceRotate_CFLAGS = -fobjc-arc -Os
 
 BUNDLE_NAME = FaceRotatePrefs
-FaceRotatePrefs_FILES = FaceRotatePrefs.m FRAppListController.m
+FaceRotatePrefs_FILES = FaceRotatePrefs.m FRPrefsSupport.m FRLoc.m FRAppListController.m
 FaceRotatePrefs_CFLAGS = -fobjc-arc -Os
 FaceRotatePrefs_INSTALL_PATH = /Library/PreferenceBundles
 FaceRotatePrefs_PRIVATE_FRAMEWORKS = Preferences

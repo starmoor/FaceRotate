@@ -1,45 +1,20 @@
 # FaceRotate（随脸旋转）
 
-[简体中文](#简体中文) | [English](#english)
+[English](#english)
 
----
+通过 TrueDepth 红外传感器识别人脸朝向来决定屏幕方向。侧躺看手机时，屏幕跟着人脸朝向走，不再被重力感应误转成横屏。
 
-<a id="简体中文"></a>
+### 核心体验
 
-## 简体中文
+- **按需单次红外感知**：仅在设备方向变化时触发一次红外姿态采样，不常驻摄像头、不触发隐私绿点、锁屏与息屏零采样；人脸姿态仅在内存中瞬时计算，不落盘、不上传。
+- **自动让位与回退**：进入全屏视频或横屏游戏等仅横屏场景时自动让位；开启竖排方向锁定时保持旁观；遇到无脸、遮挡、超时或大幅倒置（`|roll| ≥ 135°`）时自动回退原生重力旋转。
+- **自定义配置**：安装后前往 **设置 → 随脸旋转**，可查看实时状态并调整黑名单与检测参数（见下方截图）。
 
-**FaceRotate（随脸旋转）** 是一款通过 TrueDepth 原深感红外传感器识别人脸朝向、从而取代或辅助传统重力自动旋转的 iOS 越狱插件，支持 **roothide** 与 **rootless** 越狱环境（`arm64` / `arm64e`）。
+### 环境与安装
 
-### 特性
-
-- **人脸朝向判断**：根据 TrueDepth 红外传感器获取的人脸姿态 `roll` 角度计算目标屏幕方向，而非仅依赖重力感应。
-- **按需单次轮询**：仅在方向仲裁需要时通过 `AttentionAwareness` 单次轮询，不持续占用传感器，不阻塞 SpringBoard 主线程。
-- **可调参数与过滤**：支持应用黑名单、触发倾角阈值、滞回区间与防抖延迟调节，并提供实时运行状态与调试日志开关。
-- **自动回退**：无人脸、传感器遮挡、超时或倾角过大（`|roll| >= 135°`）时自动回退至原生重力方向。
-
-### 环境与使用前提
-
-1. **设备要求**：配备 Face ID（TrueDepth 红外传感器）的 iPhone / iPad。
-2. **系统版本**：iOS 15.0 – 17.x。
-3. **系统设置**：需开启 **设置 → 面容 ID 与密码 → 注视感知功能**（否则自动回退至原生重力旋转）。
-4. **控制中心**：需**关闭**「竖排方向锁定」（与原生自动旋转逻辑一致）。
-5. **插件依赖**：`mobilesubstrate`、`preferenceloader`。
-
-### 工作原理
-
-1. 当系统方向发生变化或触发方向仲裁时，检查当前状态（插件总开关、锁屏/息屏状态、竖排锁定、前台 App 是否在黑名单、系统注视感知是否开启）。
-2. 条件满足时，通过 `AttentionAwareness`（`AWAttentionAwarenessClient`，关闭连续检测模式，按需单次轮询）异步读取用户人脸 `roll` 角度。
-3. 根据配置的触发倾角与滞回区间计算目标方向：
-   - `|roll|` 处于竖屏回正区间 → 竖屏（Portrait）
-   - `roll > 0` 且超出阈值 → 左横屏（LandscapeLeft）
-   - `roll < 0` 且超出阈值 → 右横屏（LandscapeRight）
-   - `|roll| >= 135°`、无人脸、遮挡或超时 → Fail-open 回退至原生重力方向
-4. 经过防抖确认后，在 iOS 16–17 上通过 `SBTraitsInputsOrientationLockValidator` / `TRAArbiter`（iOS 15 上通过 `SBDeviceOrientationUpdateManager`）应用目标方向。
-
-### 安装与隐私
-
-- **安装**：在 Sileo 或 Zebra 中添加软件源 `https://repo.rusti.cc/ios/`，按越狱类型安装 `FaceRotate (roothide)` 或 `FaceRotate (rootless)`。
-- **隐私说明**：人脸姿态数据仅在本地内存中用于实时方向计算，不会持久化存储或上传任何人脸特征、图像或姿态信息。
+- **兼容环境**：配备 Face ID 的 iPhone / iPad，iOS 15.0 – 17.x，支持 `roothide` 与 `rootless`（`arm64` / `arm64e`）。
+- **使用前提**：开启 **设置 → 面容 ID 与密码 → 注视感知功能**，并关闭控制中心的「竖排方向锁定」。
+- **安装**：在 Sileo 或 Zebra 添加软件源 `https://repo.rusti.cc/ios/`，按越狱类型安装 `FaceRotate (roothide)` 或 `FaceRotate (rootless)`。
 
 ---
 
@@ -47,44 +22,25 @@
 
 ## English
 
-**FaceRotate** is an iOS jailbreak tweak that determines screen orientation from face pose using the TrueDepth infrared sensor instead of gravity alone, supporting both **roothide** and **rootless** jailbreaks (`arm64` / `arm64e`).
+FaceRotate uses the TrueDepth infrared sensor to align screen orientation with your face instead of gravity alone—so reading in bed on your side no longer triggers unwanted landscape rotations.
 
-### Features
+### Highlights
 
-- **Face-Aware Orientation**: Resolves target screen orientation from face `roll` angle via the TrueDepth infrared sensor rather than relying solely on gravity.
-- **On-Demand Single Polling**: Uses `AttentionAwareness` single-shot polling only during orientation arbitration without continuous sensor usage or blocking the SpringBoard main thread.
-- **Tunable Controls & Blacklist**: Customize trigger angle, hysteresis window, and debounce delay, exclude specific apps via the per-app blacklist, and inspect live status in Settings.
-- **Automatic Fallback**: Automatically falls back to native gravity orientation when no face is detected, the sensor is obstructed, polling times out, or `|roll| >= 135°`.
+- **On-Demand Infrared Polling**: Runs a single-shot IR pose sample only when device orientation changes—no continuous camera stream, no green privacy dot, and zero standby drain when locked or screen-off. Face pose data stays strictly in memory and is never saved or uploaded.
+- **Automatic Yield & Fallback**: Automatically yields in landscape-only scenes such as fullscreen video or games, stays passive when Portrait Orientation Lock is enabled, and falls back to native gravity on no face, obstruction, timeout, or upside-down angles (`|roll| ≥ 135°`).
+- **Configuration**: Open **Settings → FaceRotate** to inspect live status and adjust the app blacklist or detection parameters (see screenshots below).
 
-### Requirements
+### Compatibility & Installation
 
-1. **Device**: iPhone or iPad equipped with Face ID (TrueDepth infrared sensor).
-2. **OS Version**: iOS 15.0 – 17.x.
-3. **System Settings**: **Settings → Face ID & Passcode → Attention Aware Features** must be enabled (otherwise the tweak falls back to native gravity rotation).
-4. **Control Center**: **Portrait Orientation Lock** must be off (matching native auto-rotation behavior).
-5. **Dependencies**: `mobilesubstrate`, `preferenceloader`.
-
-### How It Works
-
-1. When an orientation change or arbitration occurs in SpringBoard, FaceRotate checks whether the tweak is active (enabled, screen unlocked/awake, Portrait Orientation Lock off, foreground app not in the blacklist, and Attention Aware Features enabled).
-2. On-demand single polling via `AttentionAwareness` (`AWAttentionAwarenessClient`, without continuous detection) asynchronously reads the user's `roll` angle.
-3. Based on the configured trigger angle and hysteresis window, the target orientation is resolved:
-   - `|roll|` within the upright threshold → Portrait
-   - `roll > 0` beyond threshold → LandscapeLeft
-   - `roll < 0` beyond threshold → LandscapeRight
-   - `|roll| >= 135°`, no face detected, sensor obstructed, or timeout → Fail-open fallback to native gravity orientation
-4. After debounce confirmation, the resolved orientation is applied through `SBTraitsInputsOrientationLockValidator` / `TRAArbiter` on iOS 16–17, or `SBDeviceOrientationUpdateManager` on iOS 15.
-
-### Installation & Privacy
-
+- **Compatibility**: Face ID iPhone / iPad on iOS 15.0 – 17.x, supporting `roothide` and `rootless` (`arm64` / `arm64e`).
+- **Prerequisites**: Enable **Settings → Face ID & Passcode → Attention Aware Features** and turn off **Portrait Orientation Lock** in Control Center.
 - **Install**: Add `https://repo.rusti.cc/ios/` in Sileo or Zebra and install `FaceRotate (roothide)` or `FaceRotate (rootless)`.
-- **Privacy**: Face pose data is processed strictly in memory for real-time orientation calculation and is never persisted or uploaded.
 
 ---
 
 ## 构建 / Build
 
-使用 [theos-roothide](https://github.com/roothide/theos) 编译（`before-package::` 自动 `ldid -S` 重签名；切换 scheme 前需先 `make clean`，产物输出至 `packages/`）：
+使用 [theos-roothide](https://github.com/roothide/theos) 编译（切换 scheme 前需先 `make clean`，产物输出至 `packages/`）：
 
 ```bash
 # roothide
@@ -96,9 +52,9 @@ THEOS=~/theos-roothide make clean
 THEOS=~/theos-roothide make package THEOS_PACKAGE_SCHEME=rootless
 ```
 
-## 示例截图 / Screenshots
+## 截图 / Screenshots
 
-<p><img src="docs/screenshot-1.jpg" width="320" alt="The FaceRotate preference pane: master switch with running status, app blacklist, trigger angle / hysteresis / debounce sliders"> <img src="docs/screenshot-2.jpg" width="320" alt="The lower half: debug log toggle, language and About rows, privacy footnote"></p>
+<p><img src="docs/screenshot-1.jpg" width="320" alt="FaceRotate settings: master switch, live status, app blacklist, detection tuning sliders"> <img src="docs/screenshot-2.jpg" width="320" alt="FaceRotate settings: debug log toggle, language, About, privacy note"></p>
 
 ## 反馈 / Support
 

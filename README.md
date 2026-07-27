@@ -8,19 +8,14 @@
 
 ## 简体中文
 
-**还在为侧躺刷手机屏幕乱转、或者为了看视频频繁开关「竖排方向锁定」而烦恼吗？**
-
-**FaceRotate（随脸旋转）** 用基于人脸朝向的智能判断替代传统重力自动旋转：侧躺玩手机时屏幕稳稳保持竖屏不乱转，真正转头或横屏看视频时又能自然切换；全程由 TrueDepth 原深感红外传感器按需检测，不调用前置 RGB 摄像头，不会触发右上角绿点提示。
-
-- **支持架构**：`arm64` / `arm64e`
-- **越狱环境**：`roothide` / `rootless`
+**FaceRotate（随脸旋转）** 是一款通过 TrueDepth 原深感红外传感器识别人脸朝向、从而取代或辅助传统重力自动旋转的 iOS 越狱插件，支持 **roothide** 与 **rootless** 越狱环境（`arm64` / `arm64e`）。
 
 ### 特性
 
-- **侧躺防乱转，横屏自然切**：根据人脸姿态与屏幕相对角度计算目标方向，拒绝重力误判。
-- **红外按需检测，无隐私绿点**：仅在方向仲裁需要时单次轮询 `AttentionAwareness`，不持续占用传感器，不触发系统相机绿点。
-- **精细化参数与过滤**：支持应用黑名单、触发倾角阈值、滞回区间（防边界反复横跳）与防抖延迟调节，并提供实时运行状态与调试日志开关。
-- **异常安全回退**：无人脸、传感器遮挡、超时或倾角过大时自动回退至原生重力方向，保证随时可用。
+- **人脸朝向判断**：根据 TrueDepth 红外传感器获取的人脸姿态 `roll` 角度计算目标屏幕方向，而非仅依赖重力感应。
+- **按需单次轮询**：仅在方向仲裁需要时通过 `AttentionAwareness` 单次轮询，不持续占用传感器，不阻塞 SpringBoard 主线程。
+- **可调参数与过滤**：支持应用黑名单、触发倾角阈值、滞回区间与防抖延迟调节，并提供实时运行状态与调试日志开关。
+- **自动回退**：无人脸、传感器遮挡、超时或倾角过大（`|roll| >= 135°`）时自动回退至原生重力方向。
 
 ### 环境与使用前提
 
@@ -33,7 +28,7 @@
 ### 工作原理
 
 1. 当系统方向发生变化或触发方向仲裁时，检查当前状态（插件总开关、锁屏/息屏状态、竖排锁定、前台 App 是否在黑名单、系统注视感知是否开启）。
-2. 条件满足时，通过 `AttentionAwareness`（`AWAttentionAwarenessClient`，关闭连续检测模式，按需单次轮询）异步读取用户人脸 `roll` 角度，不阻塞 SpringBoard 主线程。
+2. 条件满足时，通过 `AttentionAwareness`（`AWAttentionAwarenessClient`，关闭连续检测模式，按需单次轮询）异步读取用户人脸 `roll` 角度。
 3. 根据配置的触发倾角与滞回区间计算目标方向：
    - `|roll|` 处于竖屏回正区间 → 竖屏（Portrait）
    - `roll > 0` 且超出阈值 → 左横屏（LandscapeLeft）
@@ -52,19 +47,14 @@
 
 ## English
 
-**Tired of your screen flipping sideways when lying in bed, or constantly toggling Portrait Orientation Lock just to watch a video?**
-
-**FaceRotate** replaces gravity-based auto-rotation with face-aware orientation. When you lie on your side, your screen stays upright with your face; when you actually turn your head or hold your phone sideways to watch a video, it rotates naturally — all powered on demand by the TrueDepth infrared sensor with no RGB camera activation and no green privacy dot.
-
-- **Architectures**: `arm64` / `arm64e`
-- **Jailbreak Schemes**: `roothide` / `rootless`
+**FaceRotate** is an iOS jailbreak tweak that determines screen orientation from face pose using the TrueDepth infrared sensor instead of gravity alone, supporting both **roothide** and **rootless** jailbreaks (`arm64` / `arm64e`).
 
 ### Features
 
-- **No More Sideways Flips in Bed**: Resolves screen orientation relative to your face rather than gravity alone.
-- **On-Demand Infrared Polling (No Green Dot)**: Uses `AttentionAwareness` single-shot polling only during orientation arbitration without activating the RGB camera.
+- **Face-Aware Orientation**: Resolves target screen orientation from face `roll` angle via the TrueDepth infrared sensor rather than relying solely on gravity.
+- **On-Demand Single Polling**: Uses `AttentionAwareness` single-shot polling only during orientation arbitration without continuous sensor usage or blocking the SpringBoard main thread.
 - **Tunable Controls & Blacklist**: Customize trigger angle, hysteresis window, and debounce delay, exclude specific apps via the per-app blacklist, and inspect live status in Settings.
-- **Fail-Open Fallback**: Automatically falls back to native gravity orientation when no face is detected, the sensor is obstructed, or polling times out.
+- **Automatic Fallback**: Automatically falls back to native gravity orientation when no face is detected, the sensor is obstructed, polling times out, or `|roll| >= 135°`.
 
 ### Requirements
 
@@ -77,7 +67,7 @@
 ### How It Works
 
 1. When an orientation change or arbitration occurs in SpringBoard, FaceRotate checks whether the tweak is active (enabled, screen unlocked/awake, Portrait Orientation Lock off, foreground app not in the blacklist, and Attention Aware Features enabled).
-2. On-demand single polling via `AttentionAwareness` (`AWAttentionAwarenessClient`, without continuous detection) asynchronously reads the user's `roll` angle without blocking the SpringBoard main thread.
+2. On-demand single polling via `AttentionAwareness` (`AWAttentionAwarenessClient`, without continuous detection) asynchronously reads the user's `roll` angle.
 3. Based on the configured trigger angle and hysteresis window, the target orientation is resolved:
    - `|roll|` within the upright threshold → Portrait
    - `roll > 0` beyond threshold → LandscapeLeft

@@ -32,6 +32,9 @@
 - (id)_accessibilityFrontMostApplication;
 @end
 
+@interface SBTraitsSceneParticipantDelegate : NSObject
+@end
+
 @interface TRAArbiterUpdateContext : NSObject
 - (void)setForceOrientationResolution:(BOOL)force;
 - (NSString *)reason;
@@ -212,6 +215,27 @@ static BOOL IsForegroundBlacklisted(void) {
     return (fg.length > 0 && [gBlacklistSet containsObject:fg]);
 }
 
+static NSMutableDictionary<NSString *, NSNumber *> *gSceneMaskByBundleID = nil;
+
+// 检测当前前台 App 场景是否声明为「仅支持横屏」（例如视频 App 手动全屏、横屏游戏）。
+// 仅支持横屏时 FaceRotate 主动让位，只介入 App 同时支持竖屏与横屏时的系统自动旋转。
+static BOOL IsForegroundSceneLandscapeOnly(void) {
+    if (gUsingLegacyPath || !gSceneMaskByBundleID.count) return NO;
+    NSString *fgBid = CurrentForegroundBundleID();
+    if (fgBid.length == 0) return NO;
+    NSNumber *maskNum = gSceneMaskByBundleID[fgBid];
+    if (!maskNum) return NO;
+    NSUInteger mask = [maskNum unsignedIntegerValue];
+    BOOL supportsPortrait  = ((mask & (1UL << 1)) != 0);
+    BOOL supportsLandscape = ((mask & ((1UL << 3) | (1UL << 4))) != 0);
+    return (supportsLandscape && !supportsPortrait);
+}
+
+static BOOL ShouldBypassFaceRotate(void) {
+    return !gEnabled || IsUserPortraitLocked() || IsScreenLockedOrOff() ||
+           IsForegroundBlacklisted() || IsForegroundSceneLandscapeOnly();
+}
+
 static uint64_t ComputeRuntimeStateBits(void) {
     uint64_t bits = FRSTATE_SB_ALIVE;
     if (gEnabled) bits |= FRSTATE_ENABLED;
@@ -297,7 +321,7 @@ static void scheduleOrientationActuationOnMainThread(void) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, waitMs * NSEC_PER_MSEC),
                            dispatch_get_main_queue(), ^{
                 if (actGen != gActuationGen) return;
-                if (!gEnabled || IsUserPortraitLocked() || IsScreenLockedOrOff() || IsForegroundBlacklisted()) {
+                if (ShouldBypassFaceRotate()) {
                     return;
                 }
                 notifyOrientationUpdateOnMainThread();
@@ -442,7 +466,7 @@ static void scheduleDebouncedFacePoll(long long rawNonFlat) {
 
     void (^fire)(void) = ^{
         if (gen != gDebounceGen) return;
-        if (!gEnabled || IsUserPortraitLocked() || IsScreenLockedOrOff() || IsForegroundBlacklisted()) {
+        if (ShouldBypassFaceRotate()) {
             return;
         }
         if (gPollInFlight) {
@@ -461,7 +485,7 @@ static void scheduleDebouncedFacePoll(long long rawNonFlat) {
 }
 
 static void startAsyncFacePoll(long long rawNonFlat) {
-    if (!gEnabled || IsUserPortraitLocked() || IsScreenLockedOrOff() || IsForegroundBlacklisted()) {
+    if (ShouldBypassFaceRotate()) {
         return;
     }
 
@@ -535,7 +559,7 @@ static void startAsyncFacePoll(long long rawNonFlat) {
                               recordedRoll,
                               latMs);
 
-            if (!gEnabled || IsUserPortraitLocked() || IsScreenLockedOrOff() || IsForegroundBlacklisted()) {
+            if (ShouldBypassFaceRotate()) {
                 gOverrideOri = 0;
                 gActuationGen++;
                 gPendingRepoll = NO;
@@ -704,13 +728,67 @@ static void DisplayStatusNote(CFNotificationCenterRef c, void *o, CFStringRef n,
 
 %end
 
+%hook SBTraitsSceneParticipantDelegate
+
+- (void)updatePreferencesForParticipant:(id)participant updater:(id)updater {
+    %orig(participant, updater);
+
+    NSString *bid = nil;
+    if ([self respondsToSelector:@selector(sceneHandle)]) {
+        id sh = ((id (*)(id, SEL))objc_msgSend)(self, @selector(sceneHandle));
+        if (sh && [sh respondsToSelector:@selector(application)]) {
+            id app = ((id (*)(id, SEL))objc_msgSend)(sh, @selector(application));
+            if (app && [app respondsToSelector:@selector(bundleIdentifier)]) {
+                bid = ((id (*)(id, SEL))objc_msgSend)(app, @selector(bundleIdentifier));
+            }
+        }
+    }
+    if (![bid isKindOfClass:[NSString class]] && [self respondsToSelector:@selector(scene)]) {
+        id sc = ((id (*)(id, SEL))objc_msgSend)(self, @selector(scene));
+        if (sc && [sc respondsToSelector:@selector(clientProcess)]) {
+            id proc = ((id (*)(id, SEL))objc_msgSend)(sc, @selector(clientProcess));
+            if (proc && [proc respondsToSelector:@selector(bundleIdentifier)]) {
+                bid = ((id (*)(id, SEL))objc_msgSend)(proc, @selector(bundleIdentifier));
+            }
+        }
+    }
+    if (![bid isKindOfClass:[NSString class]] || bid.length == 0) return;
+
+    NSUInteger mask = 0;
+    if ([self respondsToSelector:@selector(_supportedOrientations)]) {
+        mask = ((NSUInteger (*)(id, SEL))objc_msgSend)(self, @selector(_supportedOrientations));
+    }
+    long long prefOri = 0;
+    if ([self respondsToSelector:@selector(_preferredOrientation)]) {
+        prefOri = ((long long (*)(id, SEL))objc_msgSend)(self, @selector(_preferredOrientation));
+    }
+    if (mask == 0 && [participant respondsToSelector:@selector(orientationPreferences)]) {
+        id prefs = ((id (*)(id, SEL))objc_msgSend)(participant, @selector(orientationPreferences));
+        if (prefs && [prefs respondsToSelector:@selector(supportedOrientations)]) {
+            mask = ((NSUInteger (*)(id, SEL))objc_msgSend)(prefs, @selector(supportedOrientations));
+        }
+    }
+    if (mask != 0) {
+        NSNumber *prev = gSceneMaskByBundleID[bid];
+        if (!prev || [prev unsignedIntegerValue] != mask) {
+            gSceneMaskByBundleID[bid] = @(mask);
+            BOOL supportsPortrait  = ((mask & (1UL << 1)) != 0);
+            BOOL supportsLandscape = ((mask & ((1UL << 3) | (1UL << 4))) != 0);
+            FRLog(@"ScenePrefs bid=%@ mask=0x%lx pref=%lld landscapeOnly=%d",
+                  bid, (unsigned long)mask, prefOri, (supportsLandscape && !supportsPortrait));
+        }
+    }
+}
+
+%end
+
 %hook SBTraitsInputsOrientationLockValidator
 
 - (TRAArbitrationInputs *)validateInputs:(TRAArbitrationInputs *)inputs withContext:(id)context {
     TRAArbitrationInputs *res = %orig(inputs, context);
     if (!res) return res;
 
-    if (!gEnabled || IsUserPortraitLocked() || IsScreenLockedOrOff() || IsForegroundBlacklisted()) {
+    if (ShouldBypassFaceRotate()) {
         gOverrideOri = 0;
         gLastRawNonFlat = 0;
         gDebounceGen++;
@@ -776,7 +854,7 @@ static void DisplayStatusNote(CFNotificationCenterRef c, void *o, CFStringRef n,
         return;
     }
 
-    if (!gEnabled || IsUserPortraitLocked() || IsScreenLockedOrOff() || IsForegroundBlacklisted()) {
+    if (ShouldBypassFaceRotate()) {
         gOverrideOri = 0;
         gLastRawNonFlat = 0;
         gDebounceGen++;
@@ -812,6 +890,7 @@ static void DisplayStatusNote(CFNotificationCenterRef c, void *o, CFStringRef n,
 %ctor {
     gArbiters = [NSHashTable weakObjectsHashTable];
     gLegacyManagers = [NSHashTable weakObjectsHashTable];
+    gSceneMaskByBundleID = [NSMutableDictionary dictionary];
     gPollQueue = dispatch_queue_create("com.starmoor.facerotate.poll", DISPATCH_QUEUE_SERIAL);
     gBlacklistSet = [NSSet setWithArray:FRDefaultBlacklist()];
 

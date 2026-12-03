@@ -406,7 +406,7 @@ static BOOL ensureAWClientOnPollQueue(BOOL *outSupported, BOOL *outAttentionOn) 
     return YES;
 }
 
-static long long mapRollToDeviceOrientation(double roll, long long currentOverride, long long rawNonFlat,
+static long long mapRollToDeviceOrientation(double roll, long long currentOverride,
                                             int enterAngle, int hysteresis, uint8_t *outSampleStatus) {
     double absRoll = fabs(roll);
     if (absRoll >= 135.0) {
@@ -415,14 +415,23 @@ static long long mapRollToDeviceOrientation(double roll, long long currentOverri
     }
     if (outSampleStatus) *outSampleStatus = FRSampleStatusValid;
 
-    int exitAngle = FRComputeExitAngle(enterAngle, hysteresis);
-    BOOL currentlyLandscape = (currentOverride == 3 || currentOverride == 4) ||
-                              (currentOverride == 0 && (rawNonFlat == 3 || rawNonFlat == 4));
-    double threshold = currentlyLandscape ? (double)exitAngle : (double)enterAngle;
-    if (absRoll <= threshold) {
-        return 1; // Portrait
+    double enter = (double)enterAngle;
+    double exit = (double)FRComputeExitAngle(enterAngle, hysteresis);
+
+    // 迟滞仅对当前所处的同一侧横屏生效；跨过竖屏进入反方向横屏必须重新达到 enterAngle
+    if (currentOverride == 3) {
+        if (roll > exit) return 3;
+        if (roll < -enter) return 4;
+        return 1;
     }
-    return (roll > 0.0) ? 3 : 4; // LandscapeLeft : LandscapeRight
+    if (currentOverride == 4) {
+        if (roll < -exit) return 4;
+        if (roll > enter) return 3;
+        return 1;
+    }
+    if (roll > enter) return 3;
+    if (roll < -enter) return 4;
+    return 1;
 }
 
 static void startAsyncFacePoll(long long rawNonFlat);
@@ -487,7 +496,7 @@ static void startAsyncFacePoll(long long rawNonFlat) {
                 AWFaceDetectAttentionEvent *fe = (AWFaceDetectAttentionEvent *)event;
                 if (fe.metadataValid && !fe.isCameraObstructed) {
                     recordedRoll = fe.roll;
-                    newOverride = mapRollToDeviceOrientation(fe.roll, prevOverride, rawNonFlat,
+                    newOverride = mapRollToDeviceOrientation(fe.roll, prevOverride,
                                                              enterAngle, hysteresis, &sampleStatus);
                     FRLog(@"POLL ok raw=%lld roll=%.1f ori=%llu -> override=%lld (status=%u)",
                           rawNonFlat, fe.roll, fe.orientation, newOverride, sampleStatus);
